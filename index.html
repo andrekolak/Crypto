@@ -1,0 +1,296 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>CHAOS Faucet × PTP Bridge — Single‑File dApp</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body { font-family: system-ui, -apple-system, Segoe UI, Roboto, Inter, sans-serif; background: #0b0d12; color: #e8eefc; margin: 0; }
+  header { padding: 20px; background: linear-gradient(180deg,#0f1424,#0b0d12); border-bottom: 1px solid #1c2236; }
+  h1 { margin: 0 0 6px; font-size: clamp(20px, 3vw, 28px); }
+  .sub { opacity: .75; font-size: 13px; }
+  main { max-width: 1100px; margin: 0 auto; padding: 20px; display: grid; gap: 18px; grid-template-columns: repeat(auto-fit,minmax(320px,1fr)); }
+  .card { background: #121728; border: 1px solid #1c2236; border-radius: 16px; padding: 18px; box-shadow: 0 8px 28px rgba(0,0,0,.35); }
+  .card h2 { margin: 4px 0 10px; font-size: 18px; }
+  .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  button { all: unset; background: #2b6cff; padding: 11px 14px; border-radius: 12px; cursor: pointer; font-weight: 650; letter-spacing: .2px; }
+  button.secondary { background: #26304b; }
+  button.ghost { background: transparent; border: 1px solid #2b6cff; }
+  button[disabled] { background: #3a4160; cursor: not-allowed; }
+  input, textarea { width: 100%; background: #0f1322; color: #e8eefc; border: 1px solid #232a44; border-radius: 10px; padding: 10px 12px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace; }
+  textarea { min-height: 120px; resize: vertical; }
+  code, .code { background: #0f1322; padding: 2px 6px; border-radius: 6px; border: 1px solid #232a44; }
+  .muted { opacity: .75; }
+  .kpi { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 8px; margin: 8px 0 0; }
+  .kpi div { background:#0e1220; border:1px solid #232a44; border-radius: 10px; padding: 8px; text-align:center; }
+  .log { white-space: pre-wrap; background:#0f1322; border:1px solid #232a44; border-radius:10px; padding:10px; max-height:220px; overflow:auto; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono"; }
+  footer { padding: 14px 20px; border-top: 1px solid #1c2236; color:#aab3d6; font-size: 12px; display:flex; justify-content:space-between; gap:10px; flex-wrap:wrap; }
+  .pi { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono"; word-break: break-word; }
+  .badge { display:inline-flex; align-items:center; gap:6px; padding:6px 10px; background:#0e1426; border:1px solid #233056; border-radius:999px; font-size:12px; }
+</style>
+<!-- Ethers v6 UMD -->
+<script src="https://cdnjs.cloudflare.com/ajax/libs/ethers/6.11.1/ethers.umd.min.js" integrity="sha512-6t3I6m9t8wLJ6YtF6oVap6n1Gq8z0m6E3rI8iN1f1pR90Hj1W1w4h3m4CwAiRk7V7zqO3YQnM2mXy5j2zvJkNw==" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
+</head>
+<body>
+  <header>
+    <h1>CHAOS Faucet × PTP Bridge <span class="badge" title="Local‑file compatible • P2P • Crypto fallback • ICE wait">v2.9 • single‑file</span></h1>
+    <div class="sub">Self‑contained HTML dApp: ERC‑20 faucet + PTP (Peer‑to‑Peer) relay shim inspired by AndreKolak's PTP Project pattern — local‑file compatible, share‑link, crypto fallback, ICE wait.</div>
+  </header>
+
+  <main>
+    <!-- Faucet Card -->
+    <section class="card" id="faucet">
+      <h2>CHAOS Faucet</h2>
+      <p>Claim test <b>CHAOS</b> once per 24h from the on‑chain faucet. Connect on the target network.</p>
+      <div class="row" style="margin:10px 0 8px">
+        <button id="btnConnect">Connect Wallet</button>
+        <button id="btnClaim" disabled>Claim CHAOS</button>
+        <button id="btnAddToken" class="secondary" disabled>Add Token</button>
+      </div>
+      <div class="row muted" style="gap:16px;margin-top:6px">
+        <div>Addr: <span id="me">—</span></div>
+        <div>Balance: <span id="bal">—</span></div>
+        <div>Cooldown: <span id="cd">—</span></div>
+      </div>
+      <div class="kpi">
+        <div>Chain <div class="muted" id="chain">—</div></div>
+        <div>Contract <div class="muted"><code id="ctr">0xCONTRACT_ADDRESS</code></div></div>
+        <div>Symbol <div class="muted" id="sym">CHAOS</div></div>
+      </div>
+      <div class="log" id="logF"></div>
+    </section>
+
+    <!-- π chaos viewer (client‑only) -->
+    <section class="card">
+      <h2>π Chaos — client‑only vibes</h2>
+      <p class="muted">Purely aesthetic. No mining, no CPU burn beyond string shuffles. Toggle intensity below.</p>
+      <div class="row" style="margin-bottom:8px">
+        <button class="secondary" id="piLess">−</button>
+        <button class="secondary" id="piMore">+</button>
+        <span class="muted">rate: <span id="piRate">600ms</span></span>
+      </div>
+      <pre class="pi" id="piBox"></pre>
+    </section>
+
+    <!-- PTP Bridge Card -->
+    <section class="card" id="ptp">
+      <h2>PTP Bridge (Peer‑to‑Peer)</h2>
+      <p>Local‑file compatible WebRTC relay with crypto fallback + ICE wait, inspired by the PTP Project. Use for small message relays and share‑link sessions.</p>
+      <div class="row" style="margin:8px 0 10px">
+        <input id="roomKey" placeholder="Session key / passphrase (AES‑GCM)" />
+        <button id="btnNew">Create Offer</button>
+        <button id="btnJoin" class="secondary">Answer Offer</button>
+        <button id="btnCopy" class="ghost">Copy Share Link</button>
+      </div>
+      <textarea id="sdpLocal" placeholder="Local SDP will appear here…"></textarea>
+      <textarea id="sdpRemote" placeholder="Paste remote SDP here and click ‘Answer Offer’…"></textarea>
+      <div class="row" style="margin-top:10px">
+        <input id="msg" placeholder="Type a message to send…" />
+        <button id="btnSend" disabled>Send</button>
+      </div>
+      <div class="row muted" style="margin-top:8px;gap:16px">
+        <div>ICE: <span id="ice">idle</span></div>
+        <div>DTLS: <span id="dtls">—</span></div>
+        <div>DC: <span id="dc">—</span></div>
+      </div>
+      <div class="log" id="logP"></div>
+    </section>
+  </main>
+
+  <footer>
+    <div>⚠️ Experimental. Faucet is test‑token only. No financial value or promises.</div>
+    <div>Single‑file build • Local‑file compatible P2P • Share‑link • Crypto fallback • ICE wait</div>
+  </footer>
+
+<script>
+// ======= CONFIG (replace to deploy) =======
+const CONTRACT_ADDRESS = "0xCONTRACT_ADDRESS";    // ← replace after deploy
+const CHAIN = {
+  chainIdHex: "0x14A34",                            // Base Sepolia (example)
+  chainName: "Base Sepolia",
+  rpcUrls: ["https://sepolia.base.org"],
+  blockExplorerUrls: ["https://sepolia.basescan.org"],
+  nativeCurrency: { name: "ETH", symbol: "ETH", decimals: 18 }
+};
+const ABI = [
+  "function claim() external",
+  "function lastClaim(address) view returns (uint256)",
+  "function balanceOf(address) view returns (uint256)",
+  "function symbol() view returns (string)",
+  "function decimals() view returns (uint8)"
+];
+// ======= /CONFIG =======
+
+const $ = (id) => document.getElementById(id);
+const logF = (...m)=>{ const el=$("logF"); el.textContent += m.join(" ")+"\n"; el.scrollTop = el.scrollHeight; };
+const logP = (...m)=>{ const el=$("logP"); el.textContent += m.join(" ")+"\n"; el.scrollTop = el.scrollHeight; };
+
+// ---------- Faucet ----------
+let provider, signer, me, contract, tokenDecimals=18, tokenSymbol="CHAOS";
+
+async function ensureChain() {
+  const eth = window.ethereum; if (!eth) throw new Error("No wallet (install MetaMask)");
+  const cid = await eth.request({ method:"eth_chainId" });
+  if (cid !== CHAIN.chainIdHex) {
+    try {
+      await eth.request({ method: "wallet_switchEthereumChain", params: [{ chainId: CHAIN.chainIdHex }] });
+    } catch(e) {
+      if (e.code === 4902) {
+        await eth.request({ method:"wallet_addEthereumChain", params: [CHAIN] });
+      } else throw e;
+    }
+  }
+}
+
+async function connectWallet() {
+  try {
+    await ensureChain();
+    provider = new ethers.BrowserProvider(window.ethereum);
+    signer = await provider.getSigner();
+    me = await signer.getAddress();
+    contract = new ethers.Contract(CONTRACT_ADDRESS, ABI, signer);
+    $("me").textContent = me.slice(0,6)+"…"+me.slice(-4);
+    $("btnClaim").disabled = false; $("btnAddToken").disabled = false;
+    $("chain").textContent = CHAIN.chainName;
+    logF("Connected:", me);
+    await refreshStatus();
+  } catch(e) { logF("Connect error:", e.message || e); }
+}
+
+async function refreshStatus(){
+  try{
+    if(!contract||!me) return;
+    const [sym,dec,last,bal] = await Promise.all([
+      contract.symbol(), contract.decimals(), contract.lastClaim(me), contract.balanceOf(me)
+    ]);
+    tokenSymbol=sym; tokenDecimals=Number(dec);
+    $("sym").textContent = tokenSymbol;
+    $("bal").textContent = ethers.formatUnits(bal, tokenDecimals)+" "+tokenSymbol;
+    const now=Math.floor(Date.now()/1000); const remain=Math.max(0, Number(last)+86400 - now);
+    $("cd").textContent = remain ? ((remain/3600).toFixed(2)+"h") : "ready";
+  }catch(e){ logF("Status error:", e.message||e); }
+}
+
+async function claim(){
+  try{
+    logF("Claiming…");
+    const tx = await contract.claim();
+    logF("TX:", tx.hash);
+    const rec = await tx.wait();
+    logF("Confirmed block", rec.blockNumber);
+    await refreshStatus();
+  }catch(e){ logF("Claim failed:", e.message||e); }
+}
+
+async function addToken(){
+  try{
+    await window.ethereum.request({ method: 'wallet_watchAsset', params: { type: 'ERC20', options: { address: CONTRACT_ADDRESS, symbol: tokenSymbol, decimals: tokenDecimals } } });
+  } catch(e){ logF("Add token failed:", e.message||e); }
+}
+
+$("btnConnect").onclick = connectWallet;
+$("btnClaim").onclick = claim;
+$("btnAddToken").onclick = addToken;
+$("ctr").textContent = CONTRACT_ADDRESS;
+
+// ---------- π chaos (client‑only) ----------
+const PI = "3141592653589793238462643383279502884197169399375105820974944592307";
+let piInterval=600, piTimer;
+function renderPi(){
+  const chaos = PI.split("").map(ch => (Math.random()<0.05)? "π∞Δ⚡💀?"[Math.floor(Math.random()*6)] : ch).join("");
+  $("piBox").textContent = chaos;
+}
+function startPi(){ clearInterval(piTimer); piTimer=setInterval(renderPi, piInterval); $("piRate").textContent = piInterval+"ms"; }
+$("piMore").onclick=()=>{ piInterval=Math.max(60,piInterval-60); startPi(); };
+$("piLess").onclick=()=>{ piInterval=Math.min(2400,piInterval+120); startPi(); };
+startPi();
+
+// ---------- PTP Bridge (WebRTC + AES‑GCM) ----------
+// Local‑file compatible: manual copy/paste SDP; AES‑GCM with passphrase; ICE wait indicator.
+const rtc = { pc:null, dc:null };
+
+function aesKeyFromPass(pass){
+  return crypto.subtle.importKey('raw', new TextEncoder().encode(pass), 'PBKDF2', false, ['deriveKey']).then(baseKey=>
+    crypto.subtle.deriveKey({ name:'PBKDF2', salt: new TextEncoder().encode('ptp‑salt'), iterations: 100000, hash: 'SHA-256' }, baseKey, { name:'AES-GCM', length: 256 }, false, ['encrypt','decrypt'])
+  );
+}
+async function encrypt(pass, data){
+  const key=await aesKeyFromPass(pass); const iv=crypto.getRandomValues(new Uint8Array(12));
+  const ct = await crypto.subtle.encrypt({name:'AES-GCM',iv}, key, new TextEncoder().encode(data));
+  return btoa(String.fromCharCode(...iv)+String.fromCharCode(...new Uint8Array(ct)));
+}
+async function decrypt(pass, blob){
+  const raw = atob(blob); const iv = new Uint8Array([...raw.slice(0,12)].map(c=>c.charCodeAt(0)));
+  const data = new Uint8Array([...raw.slice(12)].map(c=>c.charCodeAt(0)));
+  const key=await aesKeyFromPass(pass);
+  const pt = await crypto.subtle.decrypt({name:'AES-GCM',iv}, key, data).catch(()=>null);
+  return pt? new TextDecoder().decode(pt) : null;
+}
+
+async function createOffer(){
+  if(rtc.pc) rtc.pc.close();
+  rtc.pc = new RTCPeerConnection({ iceServers: [{ urls: ['stun:stun.l.google.com:19302'] }] });
+  rtc.dc = rtc.pc.createDataChannel('ptp');
+  bindPC(); bindDC();
+  const offer = await rtc.pc.createOffer(); await rtc.pc.setLocalDescription(offer);
+  await waitForICE();
+  $("sdpLocal").value = btoa(JSON.stringify(rtc.pc.localDescription));
+  logP('Offer ready. Share the upper box to peer; paste their answer below.');
+}
+
+async function answerOffer(){
+  const enc = $("sdpRemote").value.trim(); if(!enc) return alert('Paste remote SDP');
+  const desc = JSON.parse(atob(enc));
+  if(!rtc.pc){ rtc.pc = new RTCPeerConnection({ iceServers: [{ urls: ['stun:stun.l.google.com:19302'] }] }); bindPC(); rtc.pc.ondatachannel=(e)=>{ rtc.dc=e.channel; bindDC(); }; }
+  await rtc.pc.setRemoteDescription(desc);
+  const ans = await rtc.pc.createAnswer(); await rtc.pc.setLocalDescription(ans);
+  await waitForICE();
+  $("sdpLocal").value = btoa(JSON.stringify(rtc.pc.localDescription));
+  logP('Answer created. Send upper box back to peer.');
+}
+
+function bindPC(){
+  $("ice").textContent='gathering…';
+  rtc.pc.onicegatheringstatechange = ()=> { $("ice").textContent = rtc.pc.iceGatheringState; };
+  rtc.pc.onconnectionstatechange = ()=> { $("dtls").textContent = rtc.pc.connectionState; };
+}
+function bindDC(){
+  rtc.dc.onopen = ()=>{ $("dc").textContent='open'; $("btnSend").disabled=false; logP('DataChannel open'); };
+  rtc.dc.onclose= ()=>{ $("dc").textContent='closed'; $("btnSend").disabled=true; logP('DataChannel closed'); };
+  rtc.dc.onmessage= async (e)=>{
+    const pass=$("roomKey").value; if(!pass){ logP('recv:', e.data); return; }
+    const dec = await decrypt(pass, e.data); if(dec==null) logP('recv (could not decrypt)'); else logP('recv:', dec);
+  };
+}
+async function waitForICE(){
+  return new Promise(res=>{
+    if(rtc.pc.iceGatheringState==='complete') return res();
+    const t = setInterval(()=>{
+      if(rtc.pc.iceGatheringState==='complete'){ clearInterval(t); res(); }
+    }, 150);
+  });
+}
+
+$("btnNew").onclick = createOffer;
+$("btnJoin").onclick = answerOffer;
+$("btnCopy").onclick = async ()=>{
+  try{ await navigator.clipboard.writeText($("sdpLocal").value); logP('Copied share blob'); }catch{ logP('Copy failed: select and copy manually'); }
+};
+$("btnSend").onclick = async ()=>{
+  const text=$("msg").value; if(!text||!rtc.dc||rtc.dc.readyState!=='open') return;
+  const pass=$("roomKey").value; const payload = pass? await encrypt(pass,text) : text;
+  rtc.dc.send(payload); logP('sent:', pass? '(encrypted)': text);
+};
+
+// Expose minimal PTP API for external scripts (drop‑in with AndreKolak PTP repo if present)
+window.PTP = {
+  createOffer, answerOffer,
+  send: async (msg, pass)=>{ const data = pass? await encrypt(pass,msg):msg; rtc?.dc?.send(data); },
+  status: ()=>({ ice: $("ice").textContent, conn: $("dtls").textContent, dc: $("dc").textContent })
+};
+
+</script>
+</body>
+</html>
